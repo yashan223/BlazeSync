@@ -1,50 +1,72 @@
-import { createGoogleDriveUploader } from "./storage/google-drive.js";
-import { createBackblazeUploader } from "./storage/backblaze.js";
-import { loadConfig } from "./config.js";
-import { walkFiles, getRelativePath } from "./files.js";
-import { watch } from "chokidar";
+import "dotenv/config";
+import { createReadStream } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { stat } from "node:fs/promises";
+import { S3Client } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import { watch } from "chokidar";
 
-const config = await loadConfig();
-const uploaders = [];
+const requiredEnv = [
+  "LOCAL_DIR",
+  "B2_BUCKET",
+  "B2_REGION",
+  "B2_KEY_ID",
+  "B2_APPLICATION_KEY",
+];
 
-if (config.targets.includes("backblaze")) {
-  uploaders.push({
-    name: "Backblaze B2",
-    upload: createBackblazeUploader(config),
-  });
+const missingEnv = requiredEnv.filter((name) => !process.env[name]);
+if (missingEnv.length > 0) {
+  throw new Error(`Missing required environment variables: ${missingEnv.join(", ")}`);
 }
 
-if (config.targets.includes("google-drive")) {
-  uploaders.push({
-    name: "Google Drive",
-    upload: await createGoogleDriveUploader(config),
-  });
+const localDir = path.resolve(process.env.LOCAL_DIR);
+const bucket = process.env.B2_BUCKET;
+const prefix = (process.env.B2_PREFIX ?? "").replace(/^\/+|\/+$/g, "");
+
+const rootStat = await stat(localDir);
+if (!rootStat.isDirectory()) {
+  throw new Error(`LOCAL_DIR is not a directory: ${localDir}`);
+}
+
+const client = new S3Client({
+  region: process.env.B2_REGION,
+  endpoint: `https://s3.${process.env.B2_REGION}.backblazeb2.com`,
+  credentials: {
+    accessKeyId: process.env.B2_KEY_ID,
+    secretAccessKey: process.env.B2_APPLICATION_KEY,
+  },
+});
+
+async function* walk(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const fullPath = path.join(directory, entry.name);
+
+    if (entry.isDirectory()) {
+      yield* walk(fullPath);
+    } else if (entry.isFile()) {
+      yield fullPath;
+    }
+  }
 }
 
 async function uploadFile(filePath) {
+  const relativePath = path.relative(localDir, filePath).split(path.sep).join("/");
+  const key = [prefix, relativePath].filter(Boolean).join("/");
   const fileStat = await stat(filePath);
-  if (!fileStat.isFile()) {
-    return;
-  }
 
-  const relativePath = getRelativePath(config.localDir, filePath);
-  const failures = [];
+  await new Upload({
+    client,
+    params: {
+      Bucket: bucket,
+      Key: key,
+      Body: createReadStream(filePath),
+      ContentLength: fileStat.size,
+    },
+  }).done();
 
-  for (const uploader of uploaders) {
-    try {
-      await uploader.upload(filePath, relativePath);
-      console.log(`Uploaded ${relativePath} to ${uploader.name}`);
-    } catch (error) {
-      failures.push(error);
-      console.error(`Failed to upload ${relativePath} to ${uploader.name}:`, error);
-    }
-  }
-
-  if (failures.length > 0) {
-    throw new AggregateError(failures, `Upload failed for ${relativePath}`);
-  }
+  console.log(`Uploaded ${relativePath}`);
 }
 
 const watchMode = process.argv.includes("--watch");
@@ -67,12 +89,13 @@ function queueUpload(filePath) {
 
 function handleWatchedFile(filePath) {
   void queueUpload(filePath).catch((error) => {
-    console.error(`Watcher upload failed for ${path.relative(config.localDir, filePath)}:`, error);
+    console.error(`Failed to upload ${path.relative(localDir, filePath)}:`, error);
   });
 }
 
+let watcher;
 if (watchMode) {
-  const watcher = watch(config.localDir, {
+  watcher = watch(localDir, {
     ignoreInitial: true,
     followSymlinks: false,
     awaitWriteFinish: {
@@ -94,7 +117,7 @@ if (watchMode) {
 }
 
 let uploadedCount = 0;
-for await (const filePath of walkFiles(config.localDir)) {
+for await (const filePath of walk(localDir)) {
   if (watchMode) {
     await queueUpload(filePath);
   } else {
@@ -103,11 +126,7 @@ for await (const filePath of walkFiles(config.localDir)) {
   uploadedCount += 1;
 }
 
-console.log(
-  `Initial sync complete: ${uploadedCount} file(s) uploaded to ${uploaders
-    .map(({ name }) => name)
-    .join(" and ")}.`,
-);
+console.log(`Initial sync complete: ${uploadedCount} file(s) uploaded to ${bucket}.`);
 if (watchMode) {
-  console.log(`Watching ${config.localDir} for new or modified files.`);
+  console.log(`Watching ${localDir} for new or modified files.`);
 }

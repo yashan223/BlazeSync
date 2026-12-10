@@ -1,35 +1,27 @@
 # BlazeSync
 
-Watch a local directory on an Ubuntu VPS and upload new or modified files to Backblaze B2, Google Drive, or both. Relative paths are preserved in each destination.
+Upload files from a directory on your Ubuntu VPS to a Backblaze B2 bucket using its S3-compatible API.
 
-## Backblaze B2
+## Setup
 
-Set `UPLOAD_TARGET=backblaze` and configure `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`.
+1. Install Node.js 18 or newer.
+2. Copy `.env.example` to `.env` and set `LOCAL_DIR`, `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`.
+3. Use a Backblaze application key with permission to write files to the destination bucket. Keep `.env` private; it is excluded from Git.
+4. Install dependencies and run:
 
-## Google Drive Shared Drive
+   ```sh
+   npm install
+   npm run sync
+   ```
 
-1. Enable the Google Drive API in a Google Cloud project.
-2. Create a service account and download its JSON key. Store the key outside this project (for example, `/etc/blazesync/google-service-account.json`) and restrict its permissions.
-3. Add the service account's email to the Shared Drive with permission to create and update content.
-4. Set `GOOGLE_APPLICATION_CREDENTIALS` to the JSON key path and `GOOGLE_DRIVE_FOLDER_ID` to the destination folder ID. The folder ID is the value after `/folders/` in its Drive URL.
-5. To upload to both destinations, set `UPLOAD_TARGET=both` and configure both sets of credentials. Use `UPLOAD_TARGET=google-drive` to upload only to Drive.
-
-The uploader creates missing folders and preserves the source's nested structure under the configured Drive folder. Files with the same name in the same destination folder are updated; ambiguous duplicate names cause an error rather than overwriting an arbitrary file.
-
-## Run
-
-Install dependencies and perform a one-time upload:
+For automatic uploads when files are added or modified, start the watcher on the VPS:
 
 ```sh
-npm install
-npm run sync
+npm run watch
 ```
 
-For ongoing uploads on the VPS, run under a process manager such as PM2:
+Keep that process running (for example, under `systemd`) for continuous monitoring. It performs an initial upload, then uploads changed/new files after writes settle. It does not delete remote objects when local files are removed. Backblaze's "Keep all versions" setting retains previous object versions when a file is replaced.
 
-```sh
-pm2 start npm --name blazesync -- run watch
-pm2 save
-```
+`B2_REGION` is the region shown for the bucket in Backblaze (for example, `us-west-004`). `B2_PREFIX` is optional and places uploaded objects under that key prefix.
 
-The watcher uploads existing files at startup, then uploads additions and modifications after writes settle. It does not delete remote files when local files are removed. Backblaze buckets set to keep all versions will retain old versions when a file is replaced.
+Both modes are upload-only: they upload/replace matching object keys and do not delete remote objects or remove local files.
