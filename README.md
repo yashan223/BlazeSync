@@ -6,7 +6,7 @@ Upload files from a directory on your Ubuntu VPS to Backblaze B2, Cloudflare R2,
 
 Copy `.env.example` to `.env`, set `LOCAL_DIR`, and choose `UPLOAD_TARGET`:
 
-- `backblaze`: configure `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`.
+- `backblaze`: configure `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`. The application key needs `readFiles` and `writeFiles` access to the bucket.
 - `r2`: configure `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`.
 - `both`: configure both credential sets.
 
@@ -39,3 +39,5 @@ npm run watch
 ```
 
 The watcher uploads existing files at startup, then uploads new and modified files after writes settle. It does not delete remote objects when local files are removed. It preserves nested paths and replaces matching object keys on upload.
+
+Before uploading, the sync checks the destination object. Files with matching SHA-256 content are skipped; changed content at the same path is uploaded. New uploads store the SHA-256 in object metadata. For older objects without that metadata, the sync downloads and hashes the object once to determine whether its content matches.

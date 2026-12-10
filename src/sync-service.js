@@ -12,8 +12,10 @@ export function createSyncService(config, uploaders) {
 
     const relativePath = getRelativePath(config.localDir, filePath);
     for (const uploader of uploaders) {
-      await uploader.upload(filePath, relativePath, fileStat.size);
-      console.log(`Uploaded ${relativePath} to ${uploader.name}`);
+      const uploaded = await uploader.upload(filePath, relativePath, fileStat.size);
+      console.log(
+        `${uploaded ? "Uploaded" : "Skipped unchanged"} ${relativePath} ${uploaded ? "to" : "in"} ${uploader.name}`,
+      );
     }
   }
 
