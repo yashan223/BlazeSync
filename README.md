@@ -1,27 +1,41 @@
 # BlazeSync
 
-Upload files from a directory on your Ubuntu VPS to a Backblaze B2 bucket using its S3-compatible API.
+Upload files from a directory on your Ubuntu VPS to Backblaze B2, Cloudflare R2, or both using their S3-compatible APIs.
 
-## Setup
+## Configure
 
-1. Install Node.js 18 or newer.
-2. Copy `.env.example` to `.env` and set `LOCAL_DIR`, `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`.
-3. Use a Backblaze application key with permission to write files to the destination bucket. Keep `.env` private; it is excluded from Git.
-4. Install dependencies and run:
+Copy `.env.example` to `.env`, set `LOCAL_DIR`, and choose `UPLOAD_TARGET`:
 
-   ```sh
-   npm install
-   npm run sync
-   ```
+- `backblaze`: configure `B2_BUCKET`, `B2_REGION`, `B2_KEY_ID`, and `B2_APPLICATION_KEY`.
+- `r2`: configure `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`.
+- `both`: configure both credential sets.
 
-For automatic uploads when files are added or modified, start the watcher on the VPS:
+Create an R2 API token with object read/write access to the target bucket. Use its Access Key ID and Secret Access Key in the R2 variables; do not use your Cloudflare account API token. The R2 endpoint is generated from the account ID and uses the `auto` signing region. `B2_PREFIX` and `R2_PREFIX` are optional object-key prefixes.
+
+Keep `.env` private; it is excluded from Git.
+
+## Project structure
+
+- `src/sync.js`: application entry point.
+- `src/config.js`: validates environment configuration and builds destination settings.
+- `src/files.js`: recursively discovers files and maps source paths.
+- `src/sync-service.js`: uploads files and queues duplicate watcher events.
+- `src/watcher.js`: watches for additions and modifications.
+- `src/storage/`: S3-compatible destination upload implementation and target setup.
+
+## Run
+
+Install dependencies and perform a one-time upload:
+
+```sh
+npm install
+npm run sync
+```
+
+For automatic uploads when files are added or modified, run:
 
 ```sh
 npm run watch
 ```
 
-Keep that process running (for example, under `systemd`) for continuous monitoring. It performs an initial upload, then uploads changed/new files after writes settle. It does not delete remote objects when local files are removed. Backblaze's "Keep all versions" setting retains previous object versions when a file is replaced.
-
-`B2_REGION` is the region shown for the bucket in Backblaze (for example, `us-west-004`). `B2_PREFIX` is optional and places uploaded objects under that key prefix.
-
-Both modes are upload-only: they upload/replace matching object keys and do not delete remote objects or remove local files.
+The watcher uploads existing files at startup, then uploads new and modified files after writes settle. It does not delete remote objects when local files are removed. It preserves nested paths and replaces matching object keys on upload.
