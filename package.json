@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "sync": "node src/sync.js",
-    "watch": "node src/sync.js --watch",
-    "test": "node --test"
+    "watch": "node src/sync.js --watch"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.800.0",
